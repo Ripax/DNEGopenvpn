@@ -13,8 +13,13 @@ ICONSDIR ?= $(DATADIR)/icons/hicolor/scalable/apps
 ICON := dneg-vpn.png
 PROGRAM := $(APPNAME)
 DESKTOP := $(APPLICATIONSDIR)/dneg-vpn.desktop
+VPN_USER ?= $(SUDO_USER)
+OPENVPN_PATH ?= $(shell command -v openvpn 2>/dev/null)
+SUDOERS_FILE ?= /etc/sudoers.d/dneg-vpn
+INSTALL_SUDOERS ?= 0
+export VPN_USER OPENVPN_PATH
 
-.PHONY: all install uninstall update-desktop-db
+.PHONY: all install install-sudoers uninstall update-desktop-db
 
 all:
 	@echo "Run 'sudo make install' to install DNEG VPN $(VERSION)."
@@ -54,6 +59,41 @@ install:
 	chmod 0755 "$(DESTDIR)$(BINDIR)/$(PROGRAM)"
 	@echo "Installed DNEG VPN $(VERSION) to $(APPDIR)"
 	@echo "Launch with: $(PROGRAM)"
+	@if [ "$(INSTALL_SUDOERS)" = "1" ]; then \
+		$(MAKE) install-sudoers; \
+	else \
+		echo "Passwordless VPN access is not configured; see README.md for the opt-in sudoers target."; \
+	fi
+
+install-sudoers:
+	@set -eu; \
+	if [ -z "$$VPN_USER" ] || ! printf '%s\n' "$$VPN_USER" | grep -Eq '^[a-z_][a-z0-9_-]*$$'; then \
+		echo "Set VPN_USER to the account that will use the tray app." >&2; exit 1; \
+	fi; \
+	if ! id "$$VPN_USER" >/dev/null 2>&1; then \
+		echo "Unknown VPN_USER: $$VPN_USER" >&2; exit 1; \
+	fi; \
+	if [ -z "$$OPENVPN_PATH" ] || [ ! -x "$$OPENVPN_PATH" ]; then \
+		echo "OpenVPN not found; set OPENVPN_PATH to its absolute executable path." >&2; exit 1; \
+	fi; \
+	if ! printf '%s\n' "$$OPENVPN_PATH" | grep -Eq '^/[a-zA-Z0-9_./-]+$$'; then \
+		echo "OPENVPN_PATH must be an absolute path without sudoers special characters." >&2; exit 1; \
+	fi; \
+	if [ -e "$(DESTDIR)$(SUDOERS_FILE)" ]; then \
+		echo "Refusing to overwrite existing sudoers file: $(DESTDIR)$(SUDOERS_FILE)" >&2; exit 1; \
+	fi; \
+	echo "WARNING: This grants $$VPN_USER broad passwordless root access via OpenVPN and kill." >&2; \
+	if [ ! -d "$(DESTDIR)$(dir $(SUDOERS_FILE))" ]; then \
+		install -d -m 0750 "$(DESTDIR)$(dir $(SUDOERS_FILE))"; \
+	fi; \
+	tmp=$$(mktemp "$(DESTDIR)$(dir $(SUDOERS_FILE)).dneg-vpn.XXXXXX"); \
+	trap 'rm -f "$$tmp"' EXIT HUP INT TERM; \
+	printf '%s ALL=(root) NOPASSWD: %s, /usr/sbin/kill, /usr/bin/kill\n' "$$VPN_USER" "$$OPENVPN_PATH" > "$$tmp"; \
+	chmod 0440 "$$tmp"; \
+	visudo -c -f "$$tmp"; \
+	mv -n "$$tmp" "$(DESTDIR)$(SUDOERS_FILE)"; \
+	if [ -e "$$tmp" ]; then echo "Sudoers file already exists; not overwriting." >&2; exit 1; fi; \
+	echo "Installed sudoers rule for $$VPN_USER at $(DESTDIR)$(SUDOERS_FILE)."
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/$(PROGRAM)" "$(DESTDIR)$(DESKTOP)" \
