@@ -6,6 +6,7 @@ from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import QAction, QApplication, QDialog, QMenu, QSystemTrayIcon
 
 from core import config
+from core.ping import PingMonitor
 from core.settings_dialog import SettingsDialog
 from core.vpn import connect_vpn, disconnect_vpn, is_vpn_connected, is_vpn_running
 from utils.log_viewer import LogViewer
@@ -22,6 +23,9 @@ def _read_log():
 class VPNTrayApp(QApplication):
     def __init__(self, argv):
         super().__init__(argv)
+        self.setApplicationName("DNEG VPN")
+        self.setApplicationDisplayName("DNEG VPN")
+        self.setDesktopFileName("dneg-vpn")
         self.setQuitOnLastWindowClosed(False)
 
         self.tray = QSystemTrayIcon()
@@ -33,6 +37,13 @@ class VPNTrayApp(QApplication):
         self.tray.setIcon(self.icon_disconnected)
 
         self.menu = QMenu()
+        self.ping_action = QAction("VPN ping: disconnected")
+        self.ping_action.setEnabled(False)
+        self.menu.addAction(self.ping_action)
+        self.ping_monitor = PingMonitor(config.LOG_FILE, self)
+        self.ping_monitor.status_changed.connect(self.ping_action.setText)
+        self.aboutToQuit.connect(self.ping_monitor.shutdown)
+        self.menu.addSeparator()
         self.connect_action = QAction("Connect")
         self.connect_action.triggered.connect(self.on_connect)
         self.menu.addAction(self.connect_action)
@@ -74,6 +85,7 @@ class VPNTrayApp(QApplication):
     def update_icon(self):
         running = is_vpn_running()
         connected = is_vpn_connected()
+        self.ping_monitor.set_connected(connected)
         if connected:
             self.tray.setIcon(self.icon_connected)
             self.tray.setToolTip(f"DNEG VPN (Connected): {config.VPN_CONFIG.name}")

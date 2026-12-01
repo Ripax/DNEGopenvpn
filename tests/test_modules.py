@@ -225,7 +225,7 @@ class ModuleTests(unittest.TestCase):
         self.config.LOG_FILE.write_text("AUTH_FAILED\n", encoding="utf-8")
         app = SimpleNamespace(
             tray=Mock(), icon_connecting=Mock(), icon_disconnected=Mock(),
-            icon_connected=Mock(), connection_pending=False, last_vpn_state=False,
+            icon_connected=Mock(), ping_monitor=Mock(), connection_pending=False, last_vpn_state=False,
         )
         with patch.object(self.tray_app, "connect_vpn", return_value=True), \
              patch.object(self.tray_app, "is_vpn_running", return_value=True), \
@@ -251,7 +251,7 @@ class ModuleTests(unittest.TestCase):
         self.config.LOG_FILE.write_text("", encoding="utf-8")
         app = SimpleNamespace(
             tray=Mock(), icon_connecting=Mock(), icon_disconnected=Mock(),
-            icon_connected=Mock(), connection_pending=True, last_vpn_state=False,
+            icon_connected=Mock(), ping_monitor=Mock(), connection_pending=True, last_vpn_state=False,
             connection_started_at=0, connection_log_before="",
         )
         with patch.object(self.tray_app, "is_vpn_running", return_value=True), \

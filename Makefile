@@ -13,23 +13,35 @@ ICONSDIR ?= $(DATADIR)/icons/hicolor/scalable/apps
 ICON := dneg-vpn.png
 PROGRAM := $(APPNAME)
 DESKTOP := $(APPLICATIONSDIR)/dneg-vpn.desktop
-VPN_USER ?= $(SUDO_USER)
+VPN_USER ?= $(if $(SUDO_USER),$(SUDO_USER),$(shell id -un))
 OPENVPN_PATH ?= $(shell command -v openvpn 2>/dev/null)
 SUDOERS_FILE ?= /etc/sudoers.d/dneg-vpn
-INSTALL_SUDOERS ?= 0
+INSTALL_SUDOERS ?= 1
 export VPN_USER OPENVPN_PATH
 
-.PHONY: all install install-sudoers uninstall update-desktop-db
+.PHONY: all install install-files install-sudoers uninstall update-desktop-db
 
 all:
-	@echo "Run 'sudo make install' to install DNEG VPN $(VERSION)."
+	@echo "Run 'make install' to install DNEG VPN $(VERSION)."
 
 install:
+	@if [ -z "$(DESTDIR)" ] && [ "$$(id -u)" -ne 0 ]; then \
+		echo "System installation requires administrator privileges."; \
+		sudo $(MAKE) install-files VPN_USER="$$VPN_USER" INSTALL_SUDOERS="$(INSTALL_SUDOERS)" \
+			PREFIX="$(PREFIX)" BINDIR="$(BINDIR)" DATADIR="$(DATADIR)" SOFTWAREDIR="$(SOFTWAREDIR)" \
+			APPNAME="$(APPNAME)" VERSION="$(VERSION)" APPDIR="$(APPDIR)" \
+			APPLICATIONSDIR="$(APPLICATIONSDIR)" ICONSDIR="$(ICONSDIR)" \
+			OPENVPN_PATH="$$OPENVPN_PATH" SUDOERS_FILE="$(SUDOERS_FILE)"; \
+	else \
+		$(MAKE) install-files; \
+	fi
+
+install-files:
 	@test -n "$(VERSION)" || (echo "Unable to determine project version." >&2; exit 1)
 	install -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(APPDIR)/icon" \
 		"$(DESTDIR)$(APPDIR)/core" "$(DESTDIR)$(APPDIR)/utils" \
 		"$(DESTDIR)$(APPLICATIONSDIR)" "$(DESTDIR)$(ICONSDIR)"
-	install -m 0755 openVPN.py "$(DESTDIR)$(APPDIR)/openVPN.py"
+	install -m 0755 dneg_vpn.py "$(DESTDIR)$(APPDIR)/dneg_vpn.py"
 	install -m 0644 setup.py "$(DESTDIR)$(APPDIR)/setup.py"
 	install -m 0644 core/*.py "$(DESTDIR)$(APPDIR)/core/"
 	install -m 0644 utils/*.py "$(DESTDIR)$(APPDIR)/utils/"
@@ -54,7 +66,7 @@ install:
 		command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(APPLICATIONSDIR)" || true; \
 		command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$(DATADIR)/icons/hicolor" || true; \
 	fi
-	printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 "$(APPDIR)/openVPN.py" "$$@"' \
+	printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 "$(APPDIR)/dneg_vpn.py" "$$@"' \
 		> "$(DESTDIR)$(BINDIR)/$(PROGRAM)"
 	chmod 0755 "$(DESTDIR)$(BINDIR)/$(PROGRAM)"
 	@echo "Installed DNEG VPN $(VERSION) to $(APPDIR)"
@@ -62,12 +74,12 @@ install:
 	@if [ "$(INSTALL_SUDOERS)" = "1" ]; then \
 		$(MAKE) install-sudoers; \
 	else \
-		echo "Passwordless VPN access is not configured; see README.md for the opt-in sudoers target."; \
+		echo "Passwordless VPN access is not configured."; \
 	fi
 
 install-sudoers:
 	@set -eu; \
-	if [ -z "$$VPN_USER" ] || ! printf '%s\n' "$$VPN_USER" | grep -Eq '^[a-z_][a-z0-9_-]*$$'; then \
+	if [ -z "$$VPN_USER" ] || [ "$$VPN_USER" = root ] || ! printf '%s\n' "$$VPN_USER" | grep -Eq '^[a-z_][a-z0-9_-]*$$'; then \
 		echo "Set VPN_USER to the account that will use the tray app." >&2; exit 1; \
 	fi; \
 	if ! id "$$VPN_USER" >/dev/null 2>&1; then \
@@ -79,9 +91,6 @@ install-sudoers:
 	if ! printf '%s\n' "$$OPENVPN_PATH" | grep -Eq '^/[a-zA-Z0-9_./-]+$$'; then \
 		echo "OPENVPN_PATH must be an absolute path without sudoers special characters." >&2; exit 1; \
 	fi; \
-	if [ -e "$(DESTDIR)$(SUDOERS_FILE)" ]; then \
-		echo "Refusing to overwrite existing sudoers file: $(DESTDIR)$(SUDOERS_FILE)" >&2; exit 1; \
-	fi; \
 	echo "WARNING: This grants $$VPN_USER broad passwordless root access via OpenVPN and kill." >&2; \
 	if [ ! -d "$(DESTDIR)$(dir $(SUDOERS_FILE))" ]; then \
 		install -d -m 0750 "$(DESTDIR)$(dir $(SUDOERS_FILE))"; \
@@ -91,9 +100,23 @@ install-sudoers:
 	printf '%s ALL=(root) NOPASSWD: %s, /usr/sbin/kill, /usr/bin/kill\n' "$$VPN_USER" "$$OPENVPN_PATH" > "$$tmp"; \
 	chmod 0440 "$$tmp"; \
 	visudo -c -f "$$tmp"; \
-	mv -n "$$tmp" "$(DESTDIR)$(SUDOERS_FILE)"; \
+	target="$(DESTDIR)$(SUDOERS_FILE)"; \
+	if [ -e "$$target" ] || [ -L "$$target" ]; then \
+		if [ ! -L "$$target" ] && cmp -s "$$tmp" "$$target"; then \
+			echo "Sudoers rule already installed for $$VPN_USER."; exit 0; \
+		fi; \
+		echo "Preserving existing sudoers file: $$target"; \
+		target="$$target-$$VPN_USER"; \
+	fi; \
+	if [ -e "$$target" ] || [ -L "$$target" ]; then \
+		if [ ! -L "$$target" ] && cmp -s "$$tmp" "$$target"; then \
+			echo "Sudoers rule already installed for $$VPN_USER."; exit 0; \
+		fi; \
+		echo "Refusing to overwrite existing sudoers file: $$target" >&2; exit 1; \
+	fi; \
+	mv -n "$$tmp" "$$target"; \
 	if [ -e "$$tmp" ]; then echo "Sudoers file already exists; not overwriting." >&2; exit 1; fi; \
-	echo "Installed sudoers rule for $$VPN_USER at $(DESTDIR)$(SUDOERS_FILE)."
+	echo "Installed sudoers rule for $$VPN_USER at $$target."
 
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/$(PROGRAM)" "$(DESTDIR)$(DESKTOP)" \
