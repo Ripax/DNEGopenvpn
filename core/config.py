@@ -40,12 +40,13 @@ def load_app_config():
     return config
 
 
-def save_app_config(profile, username, password):
+def save_app_config(profile, username, password, totp_secret=""):
     config = configparser.ConfigParser()
     config["vpn"] = {
         "default_profile": str(profile),
         "username": username,
         "password": password,
+        "totp_secret": totp_secret,
     }
     content = StringIO()
     config.write(content)

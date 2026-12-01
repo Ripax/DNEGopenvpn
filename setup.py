@@ -9,6 +9,6 @@ setup(
     py_modules=["openVPN"],
     package_data={"icon": ["*.png"]},
     python_requires=">=3.8",
-    install_requires=["PyQt5"],
+    install_requires=["PyQt5", "pyotp>=2.9,<3"],
     entry_points={"console_scripts": ["dneg-vpn=openVPN:main"]},
 )

@@ -9,7 +9,14 @@ from core import config
 from core.settings_dialog import SettingsDialog
 from core.vpn import connect_vpn, disconnect_vpn, is_vpn_connected, is_vpn_running
 from utils.log_viewer import LogViewer
-from utils.notifications import notify
+from utils.notifications import NotificationDispatcher, notify
+
+
+def _read_log():
+    try:
+        return config.LOG_FILE.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 class VPNTrayApp(QApplication):
@@ -18,6 +25,7 @@ class VPNTrayApp(QApplication):
         self.setQuitOnLastWindowClosed(False)
 
         self.tray = QSystemTrayIcon()
+        self.notification_dispatcher = NotificationDispatcher(self)
         self.tray.setToolTip("DNEG VPN")
         self.icon_connected = QIcon(config.ICON_CONNECTED)
         self.icon_disconnected = QIcon(config.ICON_DISCONNECTED)
@@ -56,6 +64,7 @@ class VPNTrayApp(QApplication):
         self.last_vpn_state = None
         self.connection_pending = False
         self.connection_started_at = 0.0
+        self.connection_log_before = ""
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_icon)
@@ -78,12 +87,17 @@ class VPNTrayApp(QApplication):
         if self.connection_pending and connected:
             self.connection_pending = False
             notify("✅ VPN", f"Connected to {config.VPN_CONFIG.stem}.")
-        elif self.connection_pending and not running:
-            log_text = config.LOG_FILE.read_text(encoding="utf-8", errors="replace") if config.LOG_FILE.exists() else ""
+        elif self.connection_pending:
+            log_text = _read_log()
+            if log_text.startswith(self.connection_log_before):
+                log_text = log_text[len(self.connection_log_before):]
             if "AUTH_FAILED" in log_text:
                 self.connection_pending = False
                 notify("❌ VPN", "Authentication failed. Check username and password in Settings.")
-            elif time.monotonic() - self.connection_started_at > 30 or "process exiting" in log_text.lower():
+            elif not running and (
+                time.monotonic() - self.connection_started_at > 30
+                or "process exiting" in log_text.lower()
+            ):
                 self.connection_pending = False
                 notify("❌ VPN", "Connection failed. Open Show Log for details.")
 
@@ -112,6 +126,7 @@ class VPNTrayApp(QApplication):
             profile,
             config.APP_CONFIG.get("vpn", "username", fallback=""),
             config.APP_CONFIG.get("vpn", "password", fallback=""),
+            config.APP_CONFIG.get("vpn", "totp_secret", fallback=""),
         )
         config.VPN_CONFIG = Path(profile)
         config.APP_CONFIG = config.load_app_config()
@@ -128,14 +143,17 @@ class VPNTrayApp(QApplication):
             self.update_icon()
 
     def on_connect(self):
+        previous_log = _read_log()
         if connect_vpn():
+            self.connection_log_before = previous_log
             self.connection_pending = True
             self.connection_started_at = time.monotonic()
             self.tray.setIcon(self.icon_connecting)
             self.tray.setToolTip(f"DNEG VPN (Connecting): {config.VPN_CONFIG.name}")
 
     def on_disconnect(self):
-        disconnect_vpn()
+        if disconnect_vpn():
+            self.connection_pending = False
 
     def show_log_window(self):
         if self.log_window is None:

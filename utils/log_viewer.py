@@ -46,7 +46,7 @@ class LogViewer(QWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.load_logs)
-        self.timer.start(2000)
+        self.timer.start(500)
 
         self.last_loaded_text = ""
         self.load_logs()
